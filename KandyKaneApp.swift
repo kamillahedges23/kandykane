@@ -38,6 +38,14 @@ struct ContentView: View {
                     .frame(height: 64)
                     .padding(.horizontal, 24)
 
+                Picker("AI", selection: $engine.model) {
+                    Text("Claude").tag(AIModel.claude)
+                    Text("Qwen").tag(AIModel.qwen)
+                }
+                .pickerStyle(.segmented)
+                .environment(\.colorScheme, .dark)
+                .padding(.horizontal, 24)
+
                 if let preview = engine.preview {
                     screenPreview(preview)
                 }
@@ -149,6 +157,12 @@ final class SessionMonitor: ObservableObject {
     @Published var log: [LogEntry] = []
     @Published var preview: UIImage?
     @Published var isLive = false
+    // Also changes on its own when the extension switches to Qwen.
+    @Published var model = AIModel.current {
+        didSet {
+            if AIModel.current != model { AIModel.current = model }
+        }
+    }
 
     // While KandyKane is on screen the extension would only see this app, so
     // it pauses scanning.
@@ -174,6 +188,11 @@ final class SessionMonitor: ObservableObject {
     private func refresh() {
         if appActive {
             FrameBridge.setAppVisible(true)
+        }
+
+        let savedModel = AIModel.current
+        if savedModel != model {
+            model = savedModel
         }
 
         let live = FrameBridge.isLive

@@ -86,6 +86,28 @@ enum FrameBridge {
     }
 }
 
+// Which AI answers. The app's switch and the extension (after Claude
+// declines) both write it. It's a file, like the other shared state, so each
+// side sees a change right away.
+enum AIModel: String {
+    case claude, qwen
+
+    static var current: AIModel {
+        get {
+            guard let url = KandyKaneConfig.modelURL,
+                  let data = try? Data(contentsOf: url),
+                  let model = AIModel(rawValue: String(decoding: data, as: UTF8.self)) else {
+                return .claude
+            }
+            return model
+        }
+        set {
+            guard let url = KandyKaneConfig.modelURL else { return }
+            try? Data(newValue.rawValue.utf8).write(to: url, options: .atomic)
+        }
+    }
+}
+
 // What the extension is doing and the answers it has given this broadcast.
 // The extension writes it; the app only reads it.
 struct SessionSnapshot: Codable {

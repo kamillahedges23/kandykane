@@ -7,6 +7,7 @@ enum KandyKaneConfig {
     static let liveMarkerFilename = "broadcast-live"
     static let appVisibleMarkerFilename = "app-visible"
     static let sessionFilename = "session.json"
+    static let modelFilename = "ai-model"
     // How often the extension writes a frame for the live preview.
     static let previewInterval: TimeInterval = 1.0
     // Minimum time between screenshots sent to Claude.
@@ -16,6 +17,11 @@ enum KandyKaneConfig {
 
     static var anthropicAPIKey: String {
         KandyKaneSecrets.anthropicAPIKey
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static var openRouterAPIKey: String {
+        KandyKaneSecrets.openRouterAPIKey
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -39,5 +45,9 @@ enum KandyKaneConfig {
 
     static var sessionURL: URL? {
         sharedContainerURL?.appendingPathComponent(sessionFilename)
+    }
+
+    static var modelURL: URL? {
+        sharedContainerURL?.appendingPathComponent(modelFilename)
     }
 }

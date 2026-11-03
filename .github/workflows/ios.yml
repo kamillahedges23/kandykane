@@ -81,6 +81,7 @@ jobs:
       - name: Write the API key config
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           set -euo pipefail
           KEY=$(printf '%s' "$ANTHROPIC_API_KEY" | tr -d '[:space:]')
@@ -88,7 +89,12 @@ jobs:
             echo "::error::The ANTHROPIC_API_KEY secret is not set."
             exit 1
           fi
-          printf 'enum KandyKaneSecrets {\n    static let anthropicAPIKey = "%s"\n}\n' "$KEY" > KandyKaneSecrets.swift
+          # The Qwen backup is optional; without its key the app says so when it's needed.
+          BACKUP_KEY=$(printf '%s' "${OPENROUTER_API_KEY:-}" | tr -d '[:space:]')
+          if [ -z "$BACKUP_KEY" ]; then
+            echo "::warning::The OPENROUTER_API_KEY secret is not set, so the Qwen backup won't work."
+          fi
+          printf 'enum KandyKaneSecrets {\n    static let anthropicAPIKey = "%s"\n    static let openRouterAPIKey = "%s"\n}\n' "$KEY" "$BACKUP_KEY" > KandyKaneSecrets.swift
 
       - name: Generate the Xcode project
         run: |

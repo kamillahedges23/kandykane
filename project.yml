@@ -62,6 +62,7 @@ targets:
       - path: SampleHandler.swift
       - path: BroadcastScanner.swift
       - path: ClaudeClient.swift
+      - path: QwenClient.swift
       - path: KandyKaneConfig.swift
       - path: KandyKaneSecrets.swift
       - path: FrameBridge.swift

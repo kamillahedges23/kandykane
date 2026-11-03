@@ -8,6 +8,7 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
 
     private let queue = DispatchQueue(label: "kandykane.scanner")
     private let client = ClaudeClient()
+    private let backup = QwenClient()
     private let synth = AVSpeechSynthesizer()
 
     // Everything below is only touched on `queue`.
@@ -99,18 +100,28 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
         Task {
             let result: Result<ClaudeResponse, Error>
             do {
-                // If the quick check fails, still let the full call look.
-                let isNew = (try? await client.hasNewQuestion(frame: frame, previousQuestion: previous)) ?? true
-                if isNew {
-                    result = .success(try await client.analyze(frame: frame, previousQuestion: previous))
-                } else {
-                    result = .success(.none)
-                }
+                result = .success(try await answer(frame: frame, previousQuestion: previous))
             } catch {
                 result = .failure(error)
             }
             queue.async { self.finish(result) }
         }
+    }
+
+    // Asks the AI picked in the app. Once Claude declines, Qwen answers that
+    // screenshot and every one after it, until Claude is picked again.
+    private func answer(frame: Data, previousQuestion: String) async throws -> ClaudeResponse {
+        if AIModel.current == .claude {
+            // If the quick check fails, still let the full call look.
+            let isNew = (try? await client.hasNewQuestion(frame: frame, previousQuestion: previousQuestion)) ?? true
+            guard isNew else { return .none }
+            do {
+                return try await client.analyze(frame: frame, previousQuestion: previousQuestion)
+            } catch ClaudeError.declined {
+                AIModel.current = .qwen
+            }
+        }
+        return try await backup.analyze(frame: frame, previousQuestion: previousQuestion)
     }
 
     private func finish(_ result: Result<ClaudeResponse, Error>) {
