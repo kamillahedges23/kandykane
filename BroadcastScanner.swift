@@ -25,6 +25,9 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
     private var speaking = false
     private var retryScheduled = false
     private var stopped = false
+    // Set once "none of the AIs could answer" has been said, so it isn't
+    // repeated on every retry; cleared after the next answer.
+    private var failureAnnounced = false
 
     // Only touched on the main thread, where speech is started.
     private var lastUtterance: AVSpeechUtterance?
@@ -103,24 +106,24 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
 
         let previous = lastQuestion
         let answered = Set(lastAnswer.keys)
+        let start = AIModel.current
         Task {
             let result: Result<(ClaudeResponse, AIModel), Error>
             do {
-                result = .success(try await answer(frame: frame, previousQuestions: previous, answered: answered))
+                result = .success(try await answer(frame: frame, start: start, previousQuestions: previous, answered: answered))
             } catch {
                 result = .failure(error)
             }
-            queue.async { self.finish(result) }
+            queue.async { self.finish(result, from: start) }
         }
     }
 
     // Asks the AI picked in the app, then the others in turn if it fails or
     // declines: Claude, then Qwen, then Mistral; from Mistral back to Qwen,
     // then Claude. Whichever AI answers stays picked for the next screenshots.
-    // Claude only hands off when it declines; its other errors are shown.
+    // Any error or decline hands off to the next AI.
     // Returns the response and which AI gave it.
-    private func answer(frame: Data, previousQuestions: [AIModel: String], answered: Set<AIModel>) async throws -> (ClaudeResponse, AIModel) {
-        let start = AIModel.current
+    private func answer(frame: Data, start: AIModel, previousQuestions: [AIModel: String], answered: Set<AIModel>) async throws -> (ClaudeResponse, AIModel) {
         let order: [AIModel]
         switch start {
         case .claude: order = [.claude, .qwen, .mistral]
@@ -149,53 +152,60 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
                 }
                 if AIModel.current != model { AIModel.current = model }
                 return (response, model)
-            } catch ClaudeError.declined {
-                lastError = ClaudeError.declined
             } catch {
-                if model == .claude { throw error }
                 lastError = error
             }
         }
         throw lastError
     }
 
-    private func finish(_ result: Result<(ClaudeResponse, AIModel), Error>) {
+    private func finish(_ result: Result<(ClaudeResponse, AIModel), Error>, from start: AIModel) {
         busy = false
         guard !stopped else { return }
 
-        switch result {
-        case .success(let (response, model))
-            where (response.sameQuestion || (response.hasQuestion && response.question == lastQuestion[model]))
-                && !(lastAnswer[model] ?? "").isEmpty:
+        guard case .success(let (response, model)) = result else {
+            if case .failure(let error) = result {
+                update {
+                    $0.status = "Watching"
+                    $0.error = error.localizedDescription
+                }
+            }
+            if !failureAnnounced {
+                failureAnnounced = true
+                say("None of the AIs could answer right now.", status: "No AI could answer")
+            } else {
+                tryAnalyze()
+            }
+            return
+        }
+        failureAnnounced = false
+
+        // Said before anything else when a different AI answered.
+        let intro = model == start ? "" : "Switched to \(model.rawValue.capitalized).\n"
+
+        if (response.sameQuestion || (response.hasQuestion && response.question == lastQuestion[model]))
+            && !(lastAnswer[model] ?? "").isEmpty {
             // The same question is still on screen: say its answer again.
-            let text = lastAnswer[model] ?? ""
-            speaking = true
-            update { $0.status = "Repeating" }
-            DispatchQueue.main.async { self.speak(text) }
-        case .success(let (response, model))
-            where response.hasQuestion && !response.answer.isEmpty && response.question != lastQuestion[model]:
+            say(intro + (lastAnswer[model] ?? ""), status: "Repeating")
+        } else if response.hasQuestion && !response.answer.isEmpty {
             lastQuestion[model] = response.question
             lastAnswer[model] = response.answer
-            speaking = true
-            update {
-                $0.answers.append(.init(question: response.question, answer: response.answer))
-                $0.status = "Speaking"
-            }
-            DispatchQueue.main.async { self.speak(response.answer) }
-        case .success(let (response, _)) where !response.adjust.isEmpty:
-            speaking = true
-            update { $0.status = response.adjust }
-            DispatchQueue.main.async { self.speak(response.adjust) }
-        case .success:
+            update { $0.answers.append(.init(question: response.question, answer: response.answer)) }
+            say(intro + response.answer, status: "Speaking")
+        } else if !response.adjust.isEmpty {
+            say(intro + response.adjust, status: response.adjust)
+        } else if !intro.isEmpty {
+            say(intro, status: "Watching")
+        } else {
             update { $0.status = "Watching" }
             tryAnalyze()
-        case .failure(let error):
-            update {
-                $0.status = "Watching"
-                $0.error = error.localizedDescription
-            }
-            tryAnalyze()
         }
+    }
+
+    private func say(_ text: String, status: String) {
+        speaking = true
+        update { $0.status = status }
+        DispatchQueue.main.async { self.speak(text) }
     }
 
     // Read slowly and evenly, one line at a time with a short pause between
