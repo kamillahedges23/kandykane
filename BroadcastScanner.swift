@@ -15,7 +15,9 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
     private var snapshot = SessionSnapshot()
     private var pending: Data?
     private var lastAnalysis = Date.distantPast
-    private var lastQuestion = ""
+    // The last question each AI answered. Kept per AI, so after a switch to
+    // Qwen it still answers a question Claude already answered.
+    private var lastQuestion: [AIModel: String] = [:]
     private var busy = false
     private var speaking = false
     private var retryScheduled = false
@@ -98,9 +100,9 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
 
         let previous = lastQuestion
         Task {
-            let result: Result<ClaudeResponse, Error>
+            let result: Result<(ClaudeResponse, AIModel), Error>
             do {
-                result = .success(try await answer(frame: frame, previousQuestion: previous))
+                result = .success(try await answer(frame: frame, previousQuestions: previous))
             } catch {
                 result = .failure(error)
             }
@@ -110,35 +112,38 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
 
     // Asks the AI picked in the app. Once Claude declines, Qwen answers that
     // screenshot and every one after it, until Claude is picked again.
-    private func answer(frame: Data, previousQuestion: String) async throws -> ClaudeResponse {
+    // Returns the response and which AI gave it.
+    private func answer(frame: Data, previousQuestions: [AIModel: String]) async throws -> (ClaudeResponse, AIModel) {
         if AIModel.current == .claude {
+            let previous = previousQuestions[.claude] ?? ""
             // If the quick check fails, still let the full call look.
-            let isNew = (try? await client.hasNewQuestion(frame: frame, previousQuestion: previousQuestion)) ?? true
-            guard isNew else { return .none }
+            let isNew = (try? await client.hasNewQuestion(frame: frame, previousQuestion: previous)) ?? true
+            guard isNew else { return (ClaudeResponse.none, .claude) }
             do {
-                return try await client.analyze(frame: frame, previousQuestion: previousQuestion)
+                return (try await client.analyze(frame: frame, previousQuestion: previous), .claude)
             } catch ClaudeError.declined {
                 AIModel.current = .qwen
             }
         }
-        return try await backup.analyze(frame: frame, previousQuestion: previousQuestion)
+        let previous = previousQuestions[.qwen] ?? ""
+        return (try await backup.analyze(frame: frame, previousQuestion: previous), .qwen)
     }
 
-    private func finish(_ result: Result<ClaudeResponse, Error>) {
+    private func finish(_ result: Result<(ClaudeResponse, AIModel), Error>) {
         busy = false
         guard !stopped else { return }
 
         switch result {
-        case .success(let response)
-            where response.hasQuestion && !response.answer.isEmpty && response.question != lastQuestion:
-            lastQuestion = response.question
+        case .success(let (response, model))
+            where response.hasQuestion && !response.answer.isEmpty && response.question != lastQuestion[model]:
+            lastQuestion[model] = response.question
             speaking = true
             update {
                 $0.answers.append(.init(question: response.question, answer: response.answer))
                 $0.status = "Speaking"
             }
             DispatchQueue.main.async { self.speak(response.answer) }
-        case .success(let response) where !response.adjust.isEmpty:
+        case .success(let (response, _)) where !response.adjust.isEmpty:
             speaking = true
             update { $0.status = response.adjust }
             DispatchQueue.main.async { self.speak(response.adjust) }
