@@ -25,9 +25,9 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
     private var speaking = false
     private var retryScheduled = false
     private var stopped = false
-    // Set once "none of the AIs could answer" has been said, so it isn't
-    // repeated on every retry; cleared after the next answer.
-    private var failureAnnounced = false
+    // When "none of the AIs could answer" was last said. It's said again at
+    // most every 20 seconds while they keep failing, not on every retry.
+    private var lastFailureAnnouncement = Date.distantPast
 
     // Only touched on the main thread, where speech is started.
     private var lastUtterance: AVSpeechUtterance?
@@ -150,6 +150,10 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
                 case .mistral:
                     response = try await secondBackup.analyze(frame: frame, previousQuestion: previous)
                 }
+                // A question with no answer counts as not answering.
+                if response.hasQuestion && response.answer.isEmpty && response.adjust.isEmpty {
+                    throw ClaudeError.declined
+                }
                 if AIModel.current != model { AIModel.current = model }
                 return (response, model)
             } catch {
@@ -170,15 +174,15 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
                     $0.error = error.localizedDescription
                 }
             }
-            if !failureAnnounced {
-                failureAnnounced = true
-                say("None of the AIs could answer right now.", status: "No AI could answer")
+            if Date().timeIntervalSince(lastFailureAnnouncement) >= 20 {
+                lastFailureAnnouncement = Date()
+                say("None of the AIs could answer this.", status: "No AI could answer")
             } else {
                 tryAnalyze()
             }
             return
         }
-        failureAnnounced = false
+        lastFailureAnnouncement = .distantPast
 
         // Said before anything else when a different AI answered.
         let intro = model == start ? "" : "Switched to \(model.rawValue.capitalized).\n"
