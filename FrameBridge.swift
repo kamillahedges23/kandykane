@@ -90,7 +90,7 @@ enum FrameBridge {
 // declines) both write it. It's a file, like the other shared state, so each
 // side sees a change right away.
 enum AIModel: String {
-    case claude, qwen
+    case claude, qwen, mistral
 
     static var current: AIModel {
         get {

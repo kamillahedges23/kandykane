@@ -82,6 +82,7 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
         run: |
           set -euo pipefail
           KEY=$(printf '%s' "$ANTHROPIC_API_KEY" | tr -d '[:space:]')
@@ -94,7 +95,11 @@ jobs:
           if [ -z "$BACKUP_KEY" ]; then
             echo "::warning::The OPENROUTER_API_KEY secret is not set, so the Qwen backup won't work."
           fi
-          printf 'enum KandyKaneSecrets {\n    static let anthropicAPIKey = "%s"\n    static let openRouterAPIKey = "%s"\n}\n' "$KEY" "$BACKUP_KEY" > KandyKaneSecrets.swift
+          MISTRAL_KEY=$(printf '%s' "${MISTRAL_API_KEY:-}" | tr -d '[:space:]')
+          if [ -z "$MISTRAL_KEY" ]; then
+            echo "::warning::The MISTRAL_API_KEY secret is not set, so the Mistral backup won't work."
+          fi
+          printf 'enum KandyKaneSecrets {\n    static let anthropicAPIKey = "%s"\n    static let openRouterAPIKey = "%s"\n    static let mistralAPIKey = "%s"\n}\n' "$KEY" "$BACKUP_KEY" "$MISTRAL_KEY" > KandyKaneSecrets.swift
 
       - name: Generate the Xcode project
         run: |

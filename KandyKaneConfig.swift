@@ -25,6 +25,11 @@ enum KandyKaneConfig {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static var mistralAPIKey: String {
+        KandyKaneSecrets.mistralAPIKey
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static var sharedContainerURL: URL? {
         FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroup

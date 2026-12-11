@@ -28,6 +28,7 @@ enum ClaudeError: LocalizedError {
     case decodingFailed
     case declined
     case missingBackupKey
+    case missingMistralKey
 
     var errorDescription: String? {
         switch self {
@@ -38,9 +39,11 @@ enum ClaudeError: LocalizedError {
         case .decodingFailed:
             return "Could not read the response."
         case .declined:
-            return "Claude declined to answer."
+            return "The AI declined to answer."
         case .missingBackupKey:
             return "This build has no Qwen key. Check the OPENROUTER_API_KEY secret."
+        case .missingMistralKey:
+            return "This build has no Mistral key. Check the MISTRAL_API_KEY secret."
         }
     }
 }

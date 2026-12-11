@@ -41,6 +41,7 @@ struct ContentView: View {
                 Picker("AI", selection: $engine.model) {
                     Text("Claude").tag(AIModel.claude)
                     Text("Qwen").tag(AIModel.qwen)
+                    Text("Mistral").tag(AIModel.mistral)
                 }
                 .pickerStyle(.segmented)
                 .environment(\.colorScheme, .dark)
@@ -157,7 +158,7 @@ final class SessionMonitor: ObservableObject {
     @Published var log: [LogEntry] = []
     @Published var preview: UIImage?
     @Published var isLive = false
-    // Also changes on its own when the extension switches to Qwen.
+    // Also changes on its own when the extension switches to Qwen or Mistral.
     @Published var model = AIModel.current {
         didSet {
             if AIModel.current != model { AIModel.current = model }

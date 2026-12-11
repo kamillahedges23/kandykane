@@ -79,6 +79,7 @@ actor QwenClient {
         else {
             throw ClaudeError.decodingFailed
         }
+        guard parsed["declined"] as? Bool != true else { throw ClaudeError.declined }
         return ClaudeResponse(json: parsed)
     }
 }

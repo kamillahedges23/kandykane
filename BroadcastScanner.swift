@@ -9,6 +9,7 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
     private let queue = DispatchQueue(label: "kandykane.scanner")
     private let client = ClaudeClient()
     private let backup = QwenClient()
+    private let secondBackup = MistralClient()
     private let synth = AVSpeechSynthesizer()
 
     // Everything below is only touched on `queue`.
@@ -111,7 +112,8 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     // Asks the AI picked in the app. Once Claude declines, Qwen answers that
-    // screenshot and every one after it, until Claude is picked again.
+    // screenshot and every one after it; once Qwen fails or declines, Mistral
+    // does, until another AI is picked again.
     // Returns the response and which AI gave it.
     private func answer(frame: Data, previousQuestions: [AIModel: String]) async throws -> (ClaudeResponse, AIModel) {
         if AIModel.current == .claude {
@@ -125,8 +127,14 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
                 AIModel.current = .qwen
             }
         }
-        let previous = previousQuestions[.qwen] ?? ""
-        return (try await backup.analyze(frame: frame, previousQuestion: previous), .qwen)
+        if AIModel.current == .qwen {
+            do {
+                return (try await backup.analyze(frame: frame, previousQuestion: previousQuestions[.qwen] ?? ""), .qwen)
+            } catch {
+                AIModel.current = .mistral
+            }
+        }
+        return (try await secondBackup.analyze(frame: frame, previousQuestion: previousQuestions[.mistral] ?? ""), .mistral)
     }
 
     private func finish(_ result: Result<(ClaudeResponse, AIModel), Error>) {
