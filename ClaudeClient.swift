@@ -7,8 +7,16 @@ struct ClaudeResponse {
     // A spoken instruction for moving or steadying the camera when a question
     // is only partly readable; empty otherwise.
     let adjust: String
+    // True when the screen still shows the question that was just answered.
+    var sameQuestion = false
 
     static let none = ClaudeResponse(hasQuestion: false, question: "", answer: "", adjust: "")
+    static let sameAsBefore = ClaudeResponse(hasQuestion: false, question: "", answer: "", adjust: "", sameQuestion: true)
+}
+
+// What the quick check saw.
+enum QuickCheck {
+    case new, same, nothing
 }
 
 extension ClaudeResponse {
@@ -17,7 +25,8 @@ extension ClaudeResponse {
             hasQuestion: json["hasQuestion"] as? Bool ?? false,
             question: json["question"] as? String ?? "",
             answer: json["answer"] as? String ?? "",
-            adjust: json["adjust"] as? String ?? ""
+            adjust: json["adjust"] as? String ?? "",
+            sameQuestion: json["sameQuestion"] as? Bool ?? false
         )
     }
 }
@@ -100,6 +109,8 @@ actor ClaudeClient {
     a preview and a list of past answers), or
     - it's the same question as the previous one you were told about and \
     it has no parts left to answer.
+    Set sameQuestion to true only in that last case, when the screen still \
+    shows the previous question with no parts left, and false otherwise.
 
     The screen is often a camera view of a paper or another screen. If you \
     can see there's a question but can't read all of it, don't answer. \
@@ -124,9 +135,10 @@ actor ClaudeClient {
             "question": ["type": "string"],
             "answer": ["type": "string"],
             "adjust": ["type": "string"],
-            "declined": ["type": "boolean"]
+            "declined": ["type": "boolean"],
+            "sameQuestion": ["type": "boolean"]
         ],
-        "required": ["hasQuestion", "question", "answer", "adjust", "declined"],
+        "required": ["hasQuestion", "question", "answer", "adjust", "declined", "sameQuestion"],
         "additionalProperties": false
     ]
 
@@ -142,18 +154,23 @@ actor ClaudeClient {
     the previous question when the previous answer covered an earlier part. \
     Set it to false if there's no question, if it's the same question and \
     part as the previous one with no parts left, or if the screen is a \
-    black screen titled KandyKane. If you're unsure, set it to true.
+    black screen titled KandyKane. If you're unsure, set it to true. Set \
+    sameQuestion to true if the screen still shows the same question and \
+    part as the previous one, and false otherwise.
     """
 
     private let quickSchema: [String: Any] = [
         "type": "object",
-        "properties": ["newQuestion": ["type": "boolean"]],
-        "required": ["newQuestion"],
+        "properties": [
+            "newQuestion": ["type": "boolean"],
+            "sameQuestion": ["type": "boolean"]
+        ],
+        "required": ["newQuestion", "sameQuestion"],
         "additionalProperties": false
     ]
 
-    // Returns false only when the screen clearly has nothing new to answer.
-    func hasNewQuestion(frame jpegData: Data, previousQuestion: String) async throws -> Bool {
+    // Returns .new unless the screen clearly has nothing new to answer.
+    func quickCheck(frame jpegData: Data, previousQuestion: String) async throws -> QuickCheck {
         let body: [String: Any] = [
             "model": quickModel,
             "max_tokens": 200,
@@ -169,8 +186,9 @@ actor ClaudeClient {
 
         let data = try await send(body, beta: nil)
         // Leave it to the main call when the quick one declines.
-        guard let parsed = try parseJSON(data) else { return true }
-        return parsed["newQuestion"] as? Bool ?? true
+        guard let parsed = try parseJSON(data) else { return .new }
+        if parsed["newQuestion"] as? Bool ?? true { return .new }
+        return parsed["sameQuestion"] as? Bool == true ? .same : .nothing
     }
 
     func analyze(frame jpegData: Data, previousQuestion: String) async throws -> ClaudeResponse {

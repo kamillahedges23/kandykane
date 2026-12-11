@@ -9,8 +9,8 @@ actor MistralClient {
 
     private let jsonInstruction = """
     Reply with only a JSON object with the keys hasQuestion (true or \
-    false), question, answer, and adjust (strings), and declined (true or \
-    false), and nothing else.
+    false), question, answer, and adjust (strings), and declined and \
+    sameQuestion (true or false), and nothing else.
     """
 
     func analyze(frame jpegData: Data, previousQuestion: String) async throws -> ClaudeResponse {

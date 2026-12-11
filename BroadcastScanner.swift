@@ -19,6 +19,8 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
     // The last question each AI answered. Kept per AI, so after a switch to
     // Qwen it still answers a question Claude already answered.
     private var lastQuestion: [AIModel: String] = [:]
+    // The last answer each AI gave, repeated while its question stays on screen.
+    private var lastAnswer: [AIModel: String] = [:]
     private var busy = false
     private var speaking = false
     private var retryScheduled = false
@@ -100,10 +102,11 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
         }
 
         let previous = lastQuestion
+        let answered = Set(lastAnswer.keys)
         Task {
             let result: Result<(ClaudeResponse, AIModel), Error>
             do {
-                result = .success(try await answer(frame: frame, previousQuestions: previous))
+                result = .success(try await answer(frame: frame, previousQuestions: previous, answered: answered))
             } catch {
                 result = .failure(error)
             }
@@ -111,30 +114,49 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    // Asks the AI picked in the app. Once Claude declines, Qwen answers that
-    // screenshot and every one after it; once Qwen fails or declines, Mistral
-    // does, until another AI is picked again.
+    // Asks the AI picked in the app, then the others in turn if it fails or
+    // declines: Claude, then Qwen, then Mistral; from Mistral back to Qwen,
+    // then Claude. Whichever AI answers stays picked for the next screenshots.
+    // Claude only hands off when it declines; its other errors are shown.
     // Returns the response and which AI gave it.
-    private func answer(frame: Data, previousQuestions: [AIModel: String]) async throws -> (ClaudeResponse, AIModel) {
-        if AIModel.current == .claude {
-            let previous = previousQuestions[.claude] ?? ""
-            // If the quick check fails, still let the full call look.
-            let isNew = (try? await client.hasNewQuestion(frame: frame, previousQuestion: previous)) ?? true
-            guard isNew else { return (ClaudeResponse.none, .claude) }
+    private func answer(frame: Data, previousQuestions: [AIModel: String], answered: Set<AIModel>) async throws -> (ClaudeResponse, AIModel) {
+        let start = AIModel.current
+        let order: [AIModel]
+        switch start {
+        case .claude: order = [.claude, .qwen, .mistral]
+        case .qwen: order = [.qwen, .mistral, .claude]
+        case .mistral: order = [.mistral, .qwen, .claude]
+        }
+
+        var lastError: Error = ClaudeError.declined
+        for model in order {
+            let previous = previousQuestions[model] ?? ""
             do {
-                return (try await client.analyze(frame: frame, previousQuestion: previous), .claude)
+                let response: ClaudeResponse
+                switch model {
+                case .claude:
+                    if model == start {
+                        // If the quick check fails, still let the full call look.
+                        let check = (try? await client.quickCheck(frame: frame, previousQuestion: previous)) ?? .new
+                        if check == .nothing { return (ClaudeResponse.none, .claude) }
+                        if check == .same && answered.contains(.claude) { return (ClaudeResponse.sameAsBefore, .claude) }
+                    }
+                    response = try await client.analyze(frame: frame, previousQuestion: previous)
+                case .qwen:
+                    response = try await backup.analyze(frame: frame, previousQuestion: previous)
+                case .mistral:
+                    response = try await secondBackup.analyze(frame: frame, previousQuestion: previous)
+                }
+                if AIModel.current != model { AIModel.current = model }
+                return (response, model)
             } catch ClaudeError.declined {
-                AIModel.current = .qwen
-            }
-        }
-        if AIModel.current == .qwen {
-            do {
-                return (try await backup.analyze(frame: frame, previousQuestion: previousQuestions[.qwen] ?? ""), .qwen)
+                lastError = ClaudeError.declined
             } catch {
-                AIModel.current = .mistral
+                if model == .claude { throw error }
+                lastError = error
             }
         }
-        return (try await secondBackup.analyze(frame: frame, previousQuestion: previousQuestions[.mistral] ?? ""), .mistral)
+        throw lastError
     }
 
     private func finish(_ result: Result<(ClaudeResponse, AIModel), Error>) {
@@ -143,8 +165,17 @@ final class BroadcastScanner: NSObject, AVSpeechSynthesizerDelegate {
 
         switch result {
         case .success(let (response, model))
+            where (response.sameQuestion || (response.hasQuestion && response.question == lastQuestion[model]))
+                && !(lastAnswer[model] ?? "").isEmpty:
+            // The same question is still on screen: say its answer again.
+            let text = lastAnswer[model] ?? ""
+            speaking = true
+            update { $0.status = "Repeating" }
+            DispatchQueue.main.async { self.speak(text) }
+        case .success(let (response, model))
             where response.hasQuestion && !response.answer.isEmpty && response.question != lastQuestion[model]:
             lastQuestion[model] = response.question
+            lastAnswer[model] = response.answer
             speaking = true
             update {
                 $0.answers.append(.init(question: response.question, answer: response.answer))
